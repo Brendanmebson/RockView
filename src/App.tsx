@@ -23,6 +23,7 @@ import AdminPositionRequests from './components/admin/AdminPositionRequests';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { CssBaseline } from '@mui/material';
+import InstallPrompt from './components/common/InstallPrompt';
 
 
 function App() {
@@ -32,6 +33,7 @@ function App() {
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <AuthProvider>
           <Router>
+            <InstallPrompt />
             <Routes>
               {/* Public Routes */}
               <Route path="/login" element={<Login />} />

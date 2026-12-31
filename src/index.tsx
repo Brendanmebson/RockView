@@ -16,6 +16,14 @@ const showError = (title: string, detail: string) => {
   container.append(box);
 };
 
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
+      console.error('Service worker registration failed:', error);
+    });
+  });
+}
+
 // App is imported lazily so a startup failure (e.g. missing Supabase config) is shown, not a blank page.
 const start = async () => {
   if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) {

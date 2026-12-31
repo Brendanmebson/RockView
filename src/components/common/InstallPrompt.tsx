@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Snackbar,
+  Stack,
+  Typography,
+} from '@mui/material';
+import { Close, Download, IosShare } from '@mui/icons-material';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+const DISMISSED_UNTIL_KEY = 'rockview-install-prompt-dismissed-until';
+const DISMISS_DURATION = 30 * 24 * 60 * 60 * 1000;
+
+const isIosDevice = () =>
+  /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+const isStandalone = () =>
+  window.matchMedia('(display-mode: standalone)').matches ||
+  Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+
+const InstallPrompt = () => {
+  const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isIos, setIsIos] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [iosHelpOpen, setIosHelpOpen] = useState(false);
+
+  useEffect(() => {
+    const dismissedUntil = Number(localStorage.getItem(DISMISSED_UNTIL_KEY) || 0);
+    if (dismissedUntil > Date.now() || isStandalone()) {
+      setDismissed(true);
+      return;
+    }
+
+    setIsIos(isIosDevice());
+
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallEvent(event as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setInstallEvent(null);
+      setDismissed(true);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const dismissPrompt = () => {
+    localStorage.setItem(DISMISSED_UNTIL_KEY, String(Date.now() + DISMISS_DURATION));
+    setDismissed(true);
+  };
+
+  const installApp = async () => {
+    if (isIos) {
+      setIosHelpOpen(true);
+      return;
+    }
+    if (!installEvent) return;
+
+    await installEvent.prompt();
+    const choice = await installEvent.userChoice;
+    setInstallEvent(null);
+    if (choice.outcome === 'accepted') setDismissed(true);
+  };
+
+  const isVisible = !dismissed && (Boolean(installEvent) || isIos);
+  if (!isVisible) return null;
+
+  return (
+    <>
+      <Snackbar
+        open
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        sx={{ mb: { xs: 1, sm: 2 }, mx: 1, width: { xs: 'calc(100% - 16px)', sm: 'auto' } }}
+      >
+        <Alert
+          severity="info"
+          icon={<Download />}
+          action={
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              <Button color="inherit" size="small" onClick={() => void installApp()}>
+                Install
+              </Button>
+              <IconButton aria-label="Dismiss install prompt" color="inherit" size="small" onClick={dismissPrompt}>
+                <Close fontSize="small" />
+              </IconButton>
+            </Stack>
+          }
+          sx={{ alignItems: 'center', width: '100%' }}
+        >
+          Add RockView to your device for easy access.
+        </Alert>
+      </Snackbar>
+
+      <Dialog open={iosHelpOpen} onClose={() => setIosHelpOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Add RockView to Home Screen</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pb: 1 }}>
+            <Typography>In Safari, tap the Share button, then choose “Add to Home Screen”.</Typography>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <IosShare color="primary" />
+              <Typography variant="body2" color="text.secondary">Share</Typography>
+              <Typography variant="body2" color="text.secondary">→</Typography>
+              <Typography variant="body2" color="text.secondary">Add to Home Screen</Typography>
+            </Stack>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+};
+
+export default InstallPrompt;
