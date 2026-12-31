@@ -32,16 +32,19 @@ const InstallPrompt = () => {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [isIos, setIsIos] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [iosHelpOpen, setIosHelpOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
 
   useEffect(() => {
     const dismissedUntil = Number(localStorage.getItem(DISMISSED_UNTIL_KEY) || 0);
-    if (dismissedUntil > Date.now() || isStandalone()) {
-      setDismissed(true);
+    const alreadyInstalled = isStandalone();
+    setIsIos(isIosDevice());
+    setDismissed(dismissedUntil > Date.now() || alreadyInstalled);
+    setReady(true);
+
+    if (dismissedUntil > Date.now() || alreadyInstalled) {
       return;
     }
-
-    setIsIos(isIosDevice());
 
     const handleBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
@@ -66,11 +69,10 @@ const InstallPrompt = () => {
   };
 
   const installApp = async () => {
-    if (isIos) {
-      setIosHelpOpen(true);
+    if (isIos || !installEvent) {
+      setInstallHelpOpen(true);
       return;
     }
-    if (!installEvent) return;
 
     await installEvent.prompt();
     const choice = await installEvent.userChoice;
@@ -78,7 +80,7 @@ const InstallPrompt = () => {
     if (choice.outcome === 'accepted') setDismissed(true);
   };
 
-  const isVisible = !dismissed && (Boolean(installEvent) || isIos);
+  const isVisible = ready && !dismissed;
   if (!isVisible) return null;
 
   return (
@@ -107,17 +109,25 @@ const InstallPrompt = () => {
         </Alert>
       </Snackbar>
 
-      <Dialog open={iosHelpOpen} onClose={() => setIosHelpOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Add RockView to Home Screen</DialogTitle>
+      <Dialog open={installHelpOpen} onClose={() => setInstallHelpOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>{isIos ? 'Add RockView to Home Screen' : 'Install RockView'}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5} sx={{ pb: 1 }}>
-            <Typography>In Safari, tap the Share button, then choose “Add to Home Screen”.</Typography>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <IosShare color="primary" />
-              <Typography variant="body2" color="text.secondary">Share</Typography>
-              <Typography variant="body2" color="text.secondary">→</Typography>
-              <Typography variant="body2" color="text.secondary">Add to Home Screen</Typography>
-            </Stack>
+            {isIos ? (
+              <>
+                <Typography>In Safari, tap the Share button, then choose “Add to Home Screen”.</Typography>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <IosShare color="primary" />
+                  <Typography variant="body2" color="text.secondary">Share</Typography>
+                  <Typography variant="body2" color="text.secondary">→</Typography>
+                  <Typography variant="body2" color="text.secondary">Add to Home Screen</Typography>
+                </Stack>
+              </>
+            ) : (
+              <Typography>
+                Open your browser menu and choose “Install RockView” or “Add to Home Screen”.
+              </Typography>
+            )}
           </Stack>
         </DialogContent>
       </Dialog>
