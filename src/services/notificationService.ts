@@ -1,4 +1,3 @@
-// frontend/src/services/notificationService.ts - Updated to use real API
 import api from './api';
 
 export interface Notification {
@@ -25,7 +24,7 @@ class NotificationService {
   private notifications: Notification[] = [];
   private listeners: Array<(notifications: Notification[]) => void> = [];
   private unreadCount: number = 0;
-  private isPolling: boolean = false;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   addListener(callback: (notifications: Notification[]) => void) {
     this.listeners.push(callback);
@@ -101,24 +100,21 @@ class NotificationService {
   }
 
   startPolling(intervalMs: number = 30000) {
-    if (this.isPolling) {
+    if (this.pollTimer) {
       return;
     }
-    
-    this.isPolling = true;
-    
-    // Initial fetch
+
     this.fetchNotifications();
-    
-    setInterval(async () => {
-      if (this.isPolling) {
-        await this.fetchNotifications();
-      }
+    this.pollTimer = setInterval(() => {
+      this.fetchNotifications();
     }, intervalMs);
   }
 
   stopPolling() {
-    this.isPolling = false;
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
   }
 }
 

@@ -29,8 +29,9 @@ import {
 } from '@mui/material';
 import { motion } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
+import api from '../../services/api';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
-import axios from 'axios';
+
 import { District, AreaSupervisor, CithCentre } from '../../types';
 import {
   Person,
@@ -105,7 +106,7 @@ const Register: React.FC = () => {
   const { register, user } = useAuth();
   const navigate = useNavigate();
 
-  const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+
 
   const steps = ['Personal Info', 'Role Selection', 'Assignment'];
 
@@ -215,7 +216,7 @@ const Register: React.FC = () => {
     setFetchingDistricts(true);
     setError('');
     try {
-      const response = await axios.get(`${API_URL}/public/districts`);
+      const response = await api.get("/public/districts");
       console.log("Fetched districts:", response.data);
       
       if (response.data && Array.isArray(response.data)) {
@@ -241,10 +242,10 @@ const Register: React.FC = () => {
       setFetchingCentres(true);
       
       const [districtsResponse, areasResponse, zonalsResponse, centresResponse] = await Promise.all([
-        axios.get(`${API_URL}/public/districts`),
-        axios.get(`${API_URL}/public/area-supervisors`),
-        axios.get(`${API_URL}/public/zonal-supervisors`),
-        axios.get(`${API_URL}/public/cith-centres`)
+        api.get("/public/districts"),
+        api.get("/public/area-supervisors"),
+        api.get("/public/zonal-supervisors"),
+        api.get("/public/cith-centres")
       ]);
       
       // Add safety checks for all responses
@@ -305,11 +306,7 @@ const Register: React.FC = () => {
   const handleCreateCentre = async () => {
     try {
       setLoading(true);
-      const response = await axios.post(`${API_URL}/cith-centres`, newCentreData, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await api.post('/cith-centres', newCentreData);
       const newCentre = response.data;
       
       // Add to centres list and select it

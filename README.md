@@ -34,13 +34,11 @@ Each level ensures data integrity before passing it up the chain.
 
 ## 🧰 Tech Stack
 
-Built using the **MERN** stack with **TypeScript** for type safety and clean development:
+One codebase, no server to run:
 
-- **MongoDB** – NoSQL Database for report storage and user roles
-- **Express.js** – Backend API framework
-- **React** – Frontend UI
-- **Node.js** – Backend runtime
-- **TypeScript** – Strong typing across both frontend and backend
+- **React 18 + TypeScript + Vite** – the app
+- **Material UI** – components
+- **Supabase** – Postgres database, authentication and row level security (replaces the old Express/MongoDB backend)
 
 ---
 
@@ -49,30 +47,39 @@ Built using the **MERN** stack with **TypeScript** for type safety and clean dev
 ### Prerequisites
 
 - Node.js v18+
-- MongoDB instance (local or cloud)
-- Yarn or npm
+- A [Supabase](https://supabase.com) project (free tier is fine)
 
-### Clone and Run
+### 1. Create the database
+
+In the Supabase SQL editor run, in order:
+
+1. `supabase/migrations/20260101000000_init.sql` – tables, security policies, triggers and functions
+2. `supabase/seed.sql` – optional starter districts
+
+(Or use the Supabase CLI: `supabase link` then `supabase db push`.)
+
+In **Authentication → Providers → Email**, turn off *Confirm email* so new users can sign in right after registering.
+
+### 2. Configure and run
 
 ```bash
-git clone https://github.com/yourusername/rockview.git
-cd rockview
-```
-Backend
-```
-cd backend
 npm install
-npm run dev
-```
-Frontend
-```
-cd frontend
-npm install
-npm run dev
+cp .env.example .env        # fill in VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+npm run dev                 # http://localhost:3000
 ```
 
-The frontend will run on http://localhost:5173
-The backend will run on http://localhost:5000
+### 3. Create the first admin
+
+Register through the app (any role), then promote that account in the SQL editor:
+
+```sql
+update public.profiles
+set role = 'admin', district_id = null, area_supervisor_id = null,
+    zonal_supervisor_id = null, cith_centre_id = null
+where email = 'you@example.com';
+```
+
+Admins cannot be created through public sign-up.
 
 ## 🔐 User Roles
 Role	Permissions
@@ -81,29 +88,39 @@ Area Supervisor	View & Approve/Reject CITH reports
 Zonal Supervisor	View reports approved by Area Supervisor
 District Pastor	Final approval & archive reports
 
-📂 Folder Structure (Simplified)
+## 📂 Folder Structure
 ```
 rockview/
-├── frontend/               # React + TS frontend
-├── backend/               # Node/Express + TS backend
-├── README.md
+├── src/
+│   ├── components/        # UI (auth, dashboards, reports, admin, chat)
+│   ├── context/           # Auth + theme providers
+│   ├── lib/supabase.ts    # Supabase client
+│   └── services/          # api.ts routes UI calls to Supabase (see services/routes)
+├── supabase/
+│   ├── migrations/        # schema, RLS policies, triggers, RPC functions
+│   └── seed.sql
+├── public/
 └── .env.example
 ```
+
+## 🔒 How access control works
+
+There is no API server. Every rule that used to live in Express middleware is enforced by Postgres:
+
+- **Row level security** limits which reports each role can read (centre → area → zone → district → admin).
+- **`approve_report` / `reject_report`** functions enforce the approval chain and who may act at each step.
+- **Triggers** create notifications and enforce position limits (one pastor per district, two leaders per centre).
+- The browser only ever holds the public anon key.
+
 ## 🌐 Deployment
-Rockview can be deployed using:
 
-Frontend: Vercel
+Deploy the static build anywhere (Vercel config included):
 
-Backend: Render
-
-Database: MongoDB Atlas
-
-Make sure to set environment variables like:
+```bash
+npm run build     # outputs dist/
 ```
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_secret_key
-PORT=5000
-```
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in your host's environment variables.
 
 ## ✝️ Purpose & Impact
 Rockview helps foster accountability and transparency within the House on The Rock leadership ecosystem. It supports growth tracking, pastoral oversight, and ensures CITH centers are active and healthy — spiritually and structurally.
@@ -121,5 +138,3 @@ To House on The Rock and all the amazing leaders serving diligently across CITHs
 This tool was created to support your commitment to building strong spiritual communities!
 
 Built with love, purpose, and TypeScript. ✨
-
-Let me know if you'd like badges (e.g., build passing, license, tech stack logos) or a sample `.env.example` file included too. You're doing something truly impactful here — rock on with Rockview! ⛪💻🔥

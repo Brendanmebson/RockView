@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { supabase } from '../lib/supabase';
 import api from '../services/api';
-import { AuthContextType, User, CithCentre, AreaSupervisor, District } from '../types';
+import { ApiError } from '../services/routes/core';
+import { AreaSupervisor, AuthContextType, CithCentre, District, User } from '../types';
 
 export interface AuthContextData extends AuthContextType {
   userCentre: CithCentre | null;
@@ -11,7 +13,9 @@ export interface AuthContextData extends AuthContextType {
 const AuthContext = createContext<AuthContextData | undefined>(undefined);
 
 const SESSION_TIMEOUT = 30 * 60 * 1000;
-const ACTIVITY_CHECK_INTERVAL = 60 * 1000; // Check every minute
+const ACTIVITY_CHECK_INTERVAL = 60 * 1000;
+const LAST_ACTIVITY_KEY = 'lastActivity';
+const ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -21,196 +25,201 @@ export const useAuth = () => {
   return context;
 };
 
+const isSessionExpired = () => {
+  const stored = localStorage.getItem(LAST_ACTIVITY_KEY);
+  const last = stored ? parseInt(stored, 10) : Date.now();
+  return Date.now() - last > SESSION_TIMEOUT;
+};
+
+const touchActivity = () => localStorage.setItem(LAST_ACTIVITY_KEY, Date.now().toString());
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
+  const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-const [dashboardLoading, setDashboardLoading] = useState(false);
-
   const [userCentre, setUserCentre] = useState<CithCentre | null>(null);
   const [userArea, setUserArea] = useState<AreaSupervisor | null>(null);
   const [userDistrict, setUserDistrict] = useState<District | null>(null);
-    const [lastActivity, setLastActivity] = useState<number>(Date.now());
+  const tokenRef = useRef<string | null>(null);
 
-
-   // Update last activity time
-  const updateActivity = useCallback(() => {
-    setLastActivity(Date.now());
-    localStorage.setItem('lastActivity', Date.now().toString());
+  const clearUser = useCallback(() => {
+    setUser(null);
+    setUserCentre(null);
+    setUserArea(null);
+    setUserDistrict(null);
   }, []);
 
-  // Check if session is expired
-  const isSessionExpired = useCallback(() => {
-    const storedActivity = localStorage.getItem('lastActivity');
-    const lastActivityTime = storedActivity ? parseInt(storedActivity) : Date.now();
-    return Date.now() - lastActivityTime > SESSION_TIMEOUT;
-  }, []);
+  const logout = useCallback(() => {
+    localStorage.removeItem(LAST_ACTIVITY_KEY);
+    tokenRef.current = null;
+    setToken(null);
+    clearUser();
+    void supabase.auth.signOut();
+  }, [clearUser]);
 
-  // Auto logout on session timeout
-  const checkSessionTimeout = useCallback(() => {
-    if (token && isSessionExpired()) {
-      console.log('Session expired, logging out...');
-      logout();
+  const fetchUserProfile = useCallback(async () => {
+    const response = await api.get('/auth/profile');
+    const profile = response.data;
+    if (!profile.isActive) {
+      throw new ApiError(401, 'Account is deactivated');
     }
-  }, [token, isSessionExpired]);
+    setUser(profile);
 
-  // Setup activity listeners
+    // Resolve the centre -> area -> district chain for the signed-in role.
+    if (profile.cithCentreId) {
+      setUserCentre(profile.cithCentreId);
+      setUserArea(profile.cithCentreId.areaSupervisorId ?? null);
+      setUserDistrict(profile.cithCentreId.areaSupervisorId?.districtId ?? null);
+    } else if (profile.areaSupervisorId) {
+      setUserArea(profile.areaSupervisorId);
+      setUserDistrict(profile.areaSupervisorId.districtId ?? null);
+    } else if (profile.districtId) {
+      setUserDistrict(profile.districtId);
+    }
+  }, []);
+
+  // Restore an existing Supabase session on mount.
   useEffect(() => {
-    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
-    
-    const activityHandler = () => {
-      if (token) {
-        updateActivity();
+    let cancelled = false;
+
+    const initialise = async () => {
+      const { data } = await supabase.auth.getSession();
+      const session = data.session;
+      if (session && !isSessionExpired()) {
+        tokenRef.current = session.access_token;
+        setToken(session.access_token);
+        try {
+          await fetchUserProfile();
+          touchActivity();
+        } catch (error) {
+          console.error('Stored session is no longer valid, signing out');
+          if (!cancelled) logout();
+        }
+      } else if (session) {
+        console.log('Stored session expired, signing out...');
+        if (!cancelled) logout();
       }
+      if (!cancelled) setLoading(false);
     };
 
-    // Add event listeners
-    events.forEach(event => {
-      document.addEventListener(event, activityHandler, true);
+    void initialise();
+
+    // Keep the exposed token fresh when Supabase refreshes it. Stay synchronous in this callback.
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      tokenRef.current = session?.access_token ?? null;
+      setToken(session?.access_token ?? null);
+      if (event === 'SIGNED_OUT') clearUser();
     });
 
-    // Setup interval to check session timeout
-    const intervalId = setInterval(checkSessionTimeout, ACTIVITY_CHECK_INTERVAL);
-
     return () => {
-      // Cleanup
-      events.forEach(event => {
-        document.removeEventListener(event, activityHandler, true);
-      });
-      clearInterval(intervalId);
+      cancelled = true;
+      listener.subscription.unsubscribe();
     };
-  }, [token, updateActivity, checkSessionTimeout]);
+  }, [fetchUserProfile, logout, clearUser]);
 
-  // Check existing session on mount
+  // Inactivity timeout.
   useEffect(() => {
-    const initializeAuth = async () => {
-      const storedToken = localStorage.getItem('token');
-      
-      if (storedToken && !isSessionExpired()) {
-        setToken(storedToken);
-        try {
-          await fetchUserProfile(storedToken);
-          updateActivity();
-        } catch (error) {
-          console.error('Invalid stored token, clearing...');
-          logout();
-        }
-      } else if (storedToken) {
-        // Token exists but session expired
-        console.log('Stored session expired, clearing...');
+    if (!token) return;
+
+    const onActivity = () => touchActivity();
+    ACTIVITY_EVENTS.forEach((event) => document.addEventListener(event, onActivity, true));
+    const intervalId = setInterval(() => {
+      if (isSessionExpired()) {
+        console.log('Session expired, logging out...');
         logout();
       }
-      
-      setLoading(false);
+    }, ACTIVITY_CHECK_INTERVAL);
+
+    return () => {
+      ACTIVITY_EVENTS.forEach((event) => document.removeEventListener(event, onActivity, true));
+      clearInterval(intervalId);
     };
-
-    initializeAuth();
-  }, []);
-
-const fetchUserProfile = async (authToken?: string) => {
-  try {
-    setDashboardLoading(true);
-    const tokenToUse = authToken || token;
-    if (!tokenToUse) return;
-
-    if (authToken && !token) {
-      api.defaults.headers.common['Authorization'] = `Bearer ${authToken}`;
-    }
-
-    const response = await api.get('/auth/profile');
-    setUser(response.data);
-    
-    // Set user context based on role
-    if (response.data.cithCentreId) {
-      setUserCentre(response.data.cithCentreId);
-      
-      if (response.data.cithCentreId.areaSupervisorId) {
-        setUserArea(response.data.cithCentreId.areaSupervisorId);
-        
-        if (response.data.cithCentreId.areaSupervisorId.districtId) {
-          setUserDistrict(response.data.cithCentreId.areaSupervisorId.districtId);
-        }
-      }
-    } else if (response.data.areaSupervisorId) {
-      setUserArea(response.data.areaSupervisorId);
-      
-      if (response.data.areaSupervisorId.districtId) {
-        setUserDistrict(response.data.areaSupervisorId.districtId);
-      }
-    } else if (response.data.districtId) {
-      setUserDistrict(response.data.districtId);
-    }
-  } catch (error) {
-    console.error('Error fetching user profile:', error);
-    throw error;
-  } finally {
-    setDashboardLoading(false);
-  }
-};
+  }, [token, logout]);
 
   const refreshUserContext = async () => {
-    if (token && !isSessionExpired()) {
+    if (tokenRef.current && !isSessionExpired()) {
       await fetchUserProfile();
-      updateActivity();
+      touchActivity();
     }
   };
 
-const login = async (email: string, password: string) => {
-  setLoading(true);
-  try {
-    const response = await api.post('/auth/login', { email, password });
-    const { token: newToken, ...userData } = response.data;
-    
-    localStorage.setItem('token', newToken);
-    setToken(newToken);
-    setUser(userData);
-    updateActivity();
-    
-    // Set up API authorization header
-    api.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
-    
-    // Fetch complete user profile data
-    await fetchUserProfile(newToken);
-    
-  } catch (error) {
-    throw error;
-  } finally {
-    setLoading(false);
-  }
-};
-
-  const register = async (userData: any) => {
+  const login = async (email: string, password: string) => {
     setLoading(true);
     try {
-      const response = await api.post('/auth/register', userData);
-      const { token: newToken, ...user } = response.data;
-      
-      localStorage.setItem('token', newToken);
-      setToken(newToken);
-      setUser(user);
-      updateActivity();
-      
-      // Set up API authorization header
-      api.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
-      
-    } catch (error) {
-      throw error;
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+      if (error || !data.session) {
+        throw new ApiError(401, 'Invalid credentials');
+      }
+      touchActivity();
+      tokenRef.current = data.session.access_token;
+      setToken(data.session.access_token);
+      try {
+        await fetchUserProfile();
+      } catch (profileError) {
+        await supabase.auth.signOut();
+        throw profileError;
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('lastActivity');
-    setToken(null);
-    setUser(null);
-    setUserCentre(null);
-    setUserArea(null);
-    setUserDistrict(null);
-    
-    // Clear API authorization header
-    delete api.defaults.headers.common['Authorization'];
+  const register = async (userData: any) => {
+    setLoading(true);
+    try {
+      const role: string = userData.role;
+      const target: string | undefined = {
+        district_pastor: userData.districtId,
+        zonal_supervisor: userData.zonalSupervisorId,
+        area_supervisor: userData.areaSupervisorId,
+        cith_centre: userData.cithCentreId,
+      }[role];
+
+      if (!userData.email || !userData.password || !userData.name || !userData.phone || !role) {
+        throw new ApiError(400, 'All fields are required');
+      }
+      if (!target) {
+        throw new ApiError(400, 'Please select your position');
+      }
+
+      const available = await supabase.rpc('position_available', { p_role: role, p_target: target });
+      if (available.error) throw new ApiError(400, available.error.message);
+      if (!available.data) {
+        throw new ApiError(
+          400,
+          role === 'cith_centre'
+            ? 'This CITH centre already has the maximum number of leaders (2)'
+            : 'This position already has someone assigned'
+        );
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: userData.email.trim().toLowerCase(),
+        password: userData.password,
+        options: {
+          data: {
+            name: userData.name,
+            phone: userData.phone,
+            role,
+            district_id: userData.districtId || null,
+            zonal_supervisor_id: userData.zonalSupervisorId || null,
+            area_supervisor_id: userData.areaSupervisorId || null,
+            cith_centre_id: userData.cithCentreId || null,
+          },
+        },
+      });
+      if (error) throw new ApiError(400, error.message);
+      if (!data.session) {
+        throw new ApiError(400, 'Account created. Please confirm your email address, then sign in.');
+      }
+
+      touchActivity();
+      tokenRef.current = data.session.access_token;
+      setToken(data.session.access_token);
+      await fetchUserProfile();
+    } finally {
+      setLoading(false);
+    }
   };
 
   const value: AuthContextData = {
@@ -223,7 +232,7 @@ const login = async (email: string, password: string) => {
     register,
     logout,
     loading,
-    refreshUserContext
+    refreshUserContext,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
